@@ -27,23 +27,23 @@ const EFFORT = ['', 'Leggerissimo', 'Molto facile', 'Facile', 'Abbastanza facile
 
 // Scheda di rodaggio di partenza
 const DEFAULTS = [
-  { name: 'Chest press', kind: 'machine', reps: 10, step: 5, icon: 'chest-press', muscle: 'Petto · tricipiti',
+  { name: 'Chest press', start: 20, kind: 'machine', reps: 10, step: 5, icon: 'chest-press', muscle: 'Petto · tricipiti',
     tips: ['Sedile regolato: maniglie all\'altezza del petto', 'Schiena e bacino contro lo schienale, spalle basse', 'Spingi in avanti senza bloccare i gomiti', 'Ritorna lentamente, sempre sotto controllo'] },
-  { name: 'Lat machine – presa larga', kind: 'machine', reps: 10, step: 5, icon: 'lat-machine', muscle: 'Dorso · bicipiti',
+  { name: 'Lat machine – presa larga', start: 30, kind: 'machine', reps: 10, step: 5, icon: 'lat-machine', muscle: 'Dorso · bicipiti',
     tips: ['Presa larga e simmetrica, petto aperto', 'Tira la barra verso la parte alta del petto, gomiti verso il basso', 'Niente slanci col busto, mai dietro la nuca', 'Risali piano fino a braccia quasi tese'] },
-  { name: 'Leg extension', kind: 'machine', reps: 10, step: 5, icon: 'leg-extension', muscle: 'Quadricipiti',
+  { name: 'Leg extension', start: 20, kind: 'machine', reps: 10, step: 5, icon: 'leg-extension', muscle: 'Quadricipiti',
     tips: ['Ginocchio allineato al perno, rullo sopra le caviglie', 'Schiena e bacino ben appoggiati', 'Estendi senza scatti e senza bloccare le ginocchia', 'Scendi lento mantenendo la tensione'] },
-  { name: 'Curl Scott', kind: 'barbell', reps: 10, step: 2.5, icon: 'curl-scott', muscle: 'Bicipiti',
+  { name: 'Curl Scott', start: 15, kind: 'barbell', reps: 10, step: 2.5, icon: 'curl-scott', muscle: 'Bicipiti',
     tips: ['Retro delle braccia ben appoggiato al cuscino', 'Spalle ferme, polsi in linea con gli avambracci', 'Fletti i gomiti senza staccare le braccia dal supporto', 'Scendi lento, controllando la parte finale'] },
-  { name: 'Panca piana manubri', kind: 'dumbbell', reps: 10, step: 2, icon: 'bench-press', muscle: 'Petto · spalle · tricipiti',
+  { name: 'Panca piana manubri', start: 10, kind: 'dumbbell', reps: 10, step: 2, icon: 'bench-press', muscle: 'Petto · spalle · tricipiti',
     tips: ['Piedi a terra, glutei e parte alta della schiena sulla panca', 'Scapole strette e basse, petto aperto', 'Scendi con i gomiti a 45–60° dal busto', 'Spingi su senza rimbalzare'] },
-  { name: 'Curl manubri in piedi', kind: 'dumbbell', reps: 10, step: 1, icon: 'curl-standing', muscle: 'Bicipiti',
+  { name: 'Curl manubri in piedi', start: 8, kind: 'dumbbell', reps: 10, step: 1, icon: 'curl-standing', muscle: 'Bicipiti',
     tips: ['Piedi stabili, addome leggermente attivo', 'Gomiti vicini ai fianchi, polsi neutri', 'Sali senza far oscillare schiena o spalle', 'Discesa lenta e completa'] },
   { name: 'Crunch', kind: 'bodyweight', reps: 10, step: 0, icon: 'crunch', muscle: 'Addome',
     tips: ['Ginocchia piegate, piedi a terra', 'Lascia lo spazio di un uovo tra mento e sterno', 'Sali espirando, senza tirare il collo con le mani', 'Scendi lentamente senza crollare'] },
   { name: 'Tocco talloni', kind: 'bodyweight', reps: 20, step: 0, icon: 'heel-touch', muscle: 'Addome · obliqui',
     tips: ['Sdraiato, ginocchia piegate e piedi a terra', 'Spalle leggermente sollevate da terra', 'Allunga una mano verso il tallone dello stesso lato, alternando', 'Collo rilassato, movimento dal fianco'] },
-  { name: 'Pectoral machine', kind: 'machine', reps: 10, step: 5, icon: 'pec-deck', muscle: 'Petto',
+  { name: 'Pectoral machine', start: 20, kind: 'machine', reps: 10, step: 5, icon: 'pec-deck', muscle: 'Petto',
     tips: ['Sedile regolato: gomiti/maniglie all\'altezza del petto', 'Schiena aderente, spalle basse', 'Chiudi le braccia davanti al petto senza alzare le spalle', 'Riapri lento fino a un allungamento comodo'] },
 ];
 const KIND_ICON = { machine: 'machine', dumbbell: 'dumbbell', barbell: 'barbell', bodyweight: 'bodyweight' };
@@ -75,6 +75,7 @@ async function seed() {
     await db.put('exercises', { id: uid(), sets: 3, setup: '', order: i, ...d });
   }
   await db.put('meta', { key: 'seeded', value: true });
+  await db.put('meta', { key: 'schema', value: 3 });
   await saveSettings();
 }
 
@@ -87,6 +88,15 @@ async function migrate() {
     Object.assign(ex, { icon: d?.icon || KIND_ICON[ex.kind], muscle: d?.muscle || '', tips: d?.tips || [] });
     await db.put('exercises', ex);
     changed = true;
+  }
+  // v3: peso di partenza indicativo per gli esercizi della scheda iniziale
+  const v = (await db.get('meta', 'schema'))?.value || 1;
+  if (v < 3) {
+    for (const ex of state.exercises) {
+      const d = DEFAULTS.find((x) => x.name === ex.name);
+      if (d?.start && ex.start == null) { ex.start = d.start; await db.put('exercises', ex); changed = true; }
+    }
+    await db.put('meta', { key: 'schema', value: 3 });
   }
   if (changed) await load();
 }
@@ -183,7 +193,7 @@ function renderToday() {
         const [label, cls] = VERDICTS[verdict(ex, last)];
         const info = ex.kind === 'bodyweight'
           ? `${ex.sets}×${ex.reps} · corpo libero`
-          : `${ex.sets}×${ex.reps} · ${last?.kg != null ? fmtKg(last.kg) : 'peso da scegliere'}`;
+          : `${ex.sets}×${ex.reps} · ${last?.kg != null ? fmtKg(last.kg) : ex.start ? `parti da ${fmtKg(ex.start)}` : 'peso da scegliere'}`;
         return `<li><button type="button" class="card ex ${t ? 'is-done' : ''}" data-log="${ex.id}">
           <span class="tile">${exIcon(ex)}${t ? '<span class="tick">✓</span>' : ''}</span>
           <span class="card-main">
@@ -225,6 +235,7 @@ function openLog(exId) {
   let kg = '';
   if (existing) kg = existing.kg ?? '';
   else if (prev && prev.kg != null) kg = prevVerdict === 'up' ? round(prev.kg + Number(ex.step || 0)) : prev.kg;
+  else if (!prev && !bw && ex.start) kg = ex.start;
 
   const reps = existing ? existing.reps : Array(ex.sets).fill(ex.reps);
   const rpe = existing?.rpe ?? 7;
@@ -238,7 +249,9 @@ function openLog(exId) {
       <strong>${bw ? '' : fmtKg(prev.kg) + ' · '}${prev.reps.join(' · ')} rip</strong>${tip}</div>`;
   } else {
     prevBox = `<div class="prev"><span class="hint">Prima volta</span>
-      <p class="tip">${bw ? 'Concentrati sulla tecnica, senza fretta.' : 'Scegli un peso con cui arrivi a fine serie avendone ancora 2–3 in riserva.'}</p></div>`;
+      <p class="tip">${bw ? 'Concentrati sulla tecnica, senza fretta.'
+        : ex.start ? `Ti ho messo <strong>${fmtKg(ex.start)}</strong> come partenza prudente. Se la prima serie è troppo facile sali di ${fmtNum(ex.step || 1)} kg; se non arrivi a ${ex.reps} con buona tecnica, scendi.`
+        : 'Scegli un peso con cui arrivi a fine serie avendone ancora 2–3 in riserva.'}</p></div>`;
   }
 
   openDialog(`
@@ -440,7 +453,10 @@ function openExercise(id) {
       <label class="field"><span>Serie</span><input name="sets" type="number" min="1" max="10" required inputmode="numeric" value="${ex.sets}"></label>
       <label class="field"><span>Ripetizioni</span><input name="reps" type="number" min="1" max="100" required inputmode="numeric" value="${ex.reps}"></label>
     </div>
-    <label class="field"><span>Aumento di peso (kg)</span><input name="step" type="number" min="0" step="0.25" inputmode="decimal" value="${ex.step}"></label>
+    <div class="two">
+      <label class="field"><span>Peso di partenza (kg)</span><input name="start" type="number" min="0" step="0.25" inputmode="decimal" value="${ex.start ?? ''}" placeholder="—"></label>
+      <label class="field"><span>Aumento (kg)</span><input name="step" type="number" min="0" step="0.25" inputmode="decimal" value="${ex.step}"></label>
+    </div>
     <label class="field"><span>Regolazioni macchina</span><input name="setup" value="${esc(ex.setup)}" placeholder="es. sedile 4, schienale 2"></label>
     <label class="field"><span>Come si esegue <small>· un consiglio per riga</small></span><textarea name="tips" rows="4">${esc((ex.tips || []).join('\n'))}</textarea></label>
     <div class="sheet-foot">
@@ -467,6 +483,7 @@ function openExercise(id) {
         sets: Math.max(1, Number(fd.get('sets')) || 3),
         reps: Math.max(1, Number(fd.get('reps')) || 10),
         step: kind === 'bodyweight' ? 0 : Math.max(0, Number(fd.get('step')) || 0),
+        start: kind === 'bodyweight' || fd.get('start') === '' ? null : Math.max(0, round(Number(fd.get('start')))),
         setup: String(fd.get('setup') || '').trim(),
         order: ex.id ? ex.order : Math.max(-1, ...state.exercises.map((e) => e.order)) + 1,
       };
@@ -514,7 +531,7 @@ async function renderData() {
       <h3>Zona pericolosa</h3>
       <button type="button" class="danger" data-reset>Cancella tutto e ripristina la scheda iniziale</button>
     </section>
-    <p class="hint center">Gym · v2</p>`;
+    <p class="hint center">Gym · v3</p>`;
 }
 
 async function exportData() {
