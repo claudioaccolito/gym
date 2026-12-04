@@ -2,13 +2,14 @@
 // Strategia "stale-while-revalidate": risponde subito dalla cache e intanto
 // scarica la versione nuova, che sarà usata al prossimo avvio.
 // Cambia CACHE quando vuoi forzare un aggiornamento completo.
-const CACHE = 'gym-v1';
+const CACHE = 'gym-v2';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
   './db.js',
+  './icons.js',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',

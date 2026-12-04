@@ -6,9 +6,11 @@ Diario di allenamento in palestra, come PWA in JavaScript puro: nessun framework
 
 ## Funzioni
 
-- **Oggi:** gli esercizi della scheda con l'ultimo peso e l'indicazione *↑ Aumenta / = Mantieni*. Tocchi un esercizio, l'app ti propone il peso (già aumentato se l'ultima volta hai completato tutte le serie) e segni le ripetizioni serie per serie, la fatica (1–10) e le note.
-- **Timer di recupero** (90 s di default) con vibrazione e beep; tiene lo schermo acceso mentre conta.
-- **Storico:** grafico dell'andamento per esercizio, elenco delle sedute e tabella "Sett. 1/2/3" da ricopiare sulla scheda cartacea.
+- **Icone e istruzioni:** ogni esercizio ha un pittogramma dell'attrezzo, i muscoli coinvolti e i passaggi di "Come si esegue".
+- **Oggi:** avanzamento dell'allenamento (es. 3/9) con il pulsante per il prossimo esercizio, e gli esercizi della scheda con l'ultimo peso e l'indicazione *↑ Aumenta / = Mantieni*. Tocchi un esercizio, l'app ti propone il peso (già aumentato se l'ultima volta hai completato tutte le serie) e segni le ripetizioni serie per serie, la fatica (1–10) e le note.
+- **Serie una alla volta:** tocchi ✓ a fine serie e parte da solo il timer di recupero (si disattiva in Scheda).
+- **Timer di recupero** (90 s di default, regolabile) con vibrazione e beep; tiene lo schermo acceso mentre conta.
+- **Progressi:** statistiche, record personale, grafico dell'andamento per esercizio, elenco delle sedute e tabella "Sett. 1/2/3" da ricopiare sulla scheda cartacea.
 - **Scheda:** puoi aggiungere, modificare, riordinare ed eliminare esercizi. Per ognuno imposti il tipo di carico (macchina, manubri, bilanciere, corpo libero), l'incremento in kg e le regolazioni della macchina.
 - **Dati:** export/import di un backup JSON, stato dell'archiviazione persistente, reset.
 - Funziona offline e si installa sulla schermata Home.
@@ -57,6 +59,7 @@ Il service worker usa una strategia *stale-while-revalidate*: dopo un push, la n
 index.html            shell dell'app
 style.css             stile (tema scuro/chiaro automatico)
 app.js                logica e viste
+icons.js              pittogrammi SVG degli esercizi
 db.js                 wrapper IndexedDB
 sw.js                 service worker (offline)
 manifest.webmanifest  manifest PWA
@@ -67,7 +70,7 @@ icons/                icone
 
 ```js
 // esercizio
-{ id, name, kind: 'machine'|'dumbbell'|'barbell'|'bodyweight', sets, reps, step, setup, order }
+{ id, name, kind: 'machine'|'dumbbell'|'barbell'|'bodyweight', sets, reps, step, setup, order, icon, muscle, tips: [] }
 // registrazione
 { id, exId, date: 'YYYY-MM-DD', ts, kg, reps: [10, 10, 9], rpe, note }
 ```
