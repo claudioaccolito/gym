@@ -440,3 +440,9 @@ dialog .timer { bottom: calc(12px + env(safe-area-inset-bottom)); }
 .toast:not(:has(button)) { padding: 10px 18px; }
 .toast button { border: 0; border-radius: 999px; padding: 8px 14px; background: var(--accent); color: var(--accent-text); font-weight: 700; }
 .toast[hidden] { display: none; }
+
+/* ---------- v6: esercizi in corso ---------- */
+.card.is-live { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.badge.live { color: var(--accent); background: var(--accent-soft); }
+.live-t { color: var(--accent); }
+.autosave { margin: -6px 0 4px; font-size: .8rem; }

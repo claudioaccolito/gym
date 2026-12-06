@@ -171,6 +171,61 @@ def alternativa_attrezzo_occupato(b):
 
 
 @test
+def salvataggio_automatico_serie(b):
+    c = Ctx(b)
+    c.card('Chest press').click()
+    c.page.click('#dlg .setrow[data-set="0"] .check')
+    c.page.wait_for_timeout(300)
+    logs = c.read('logs')
+    assert len(logs) == 1 and logs[0]['done'] == [True, False, False] and logs[0]['complete'] is False, logs
+    # cambio le ripetizioni della seconda serie dopo il primo ✓: salvate in automatico
+    c.page.click('#dlg [data-step=r1][data-d="-1"]')
+    c.page.wait_for_timeout(800)
+    assert c.read('logs')[0]['reps'][1] == 9
+    # chiudo senza salvare e ricarico l'app: l'esercizio è "in corso"
+    c.page.click('#dlg button[value=cancel]')
+    c.reload()
+    expect(c.card('Chest press')).to_contain_text('In corso 1/3')
+    expect(c.page.locator('.hero')).to_contain_text('0/9')  # non conta come completato
+    expect(c.page.locator('.hero .primary')).to_have_text('Riprendi: Chest press')
+    # riapro: la serie 1 è spuntata, le altre no
+    c.card('Chest press').click()
+    expect(c.page.locator('#dlg .setrow[data-set="0"]')).to_have_class(re.compile('ok'))
+    expect(c.page.locator('#dlg .setrow[data-set="1"]')).not_to_have_class(re.compile('ok'))
+    expect(c.page.locator('input[name=r1]')).to_have_value('9')
+    c.page.click('#dlg .setrow[data-set="1"] .check')
+    c.page.click('#dlg .setrow[data-set="2"] .check')
+    c.page.wait_for_timeout(300)
+    log = c.read('logs')[0]
+    assert log['complete'] is True and log['done'] == [True, True, True], log
+    expect(c.page.locator('#dlg button[value=save]')).to_have_text('Fatto ✓ Chiudi')
+    c.page.click('#dlg button[value=save]')
+    expect(c.card('Chest press')).to_contain_text('Fatto')
+    # 10/9/10 non è tutto completo: niente aumento
+    log['date'] = ago(2); c.write('logs', [log]); c.reload()
+    expect(c.card('Chest press')).to_contain_text('Mantieni')
+    c.close()
+
+
+@test
+def bozza_abbandonata_non_fa_aumentare(b):
+    c = Ctx(b)
+    ex = c.ex('Chest press')
+    c.write('logs', [{'id': 'd1', 'exId': ex['id'], 'date': ago(3), 'ts': 1, 'kg': 20, 'kgs': [20, 20, 20],
+                      'reps': [10, 10, 10], 'done': [True, False, False], 'complete': False, 'rpe': 7, 'note': ''}])
+    c.reload()
+    expect(c.card('Chest press')).to_contain_text('Mantieni')
+    c.card('Chest press').click()
+    expect(c.page.locator('input[name=kg]')).to_have_value('20')
+    expect(c.page.locator('#dlg .prev')).to_contain_text('1 di 3 serie')
+    # togliere l'unica spunta elimina la bozza
+    c.page.click('#dlg .setrow[data-set="0"] .check'); c.page.wait_for_timeout(300)
+    c.page.click('#dlg .setrow[data-set="0"] .check'); c.page.wait_for_timeout(300)
+    assert [l['id'] for l in c.read('logs')] == ['d1']
+    c.close()
+
+
+@test
 def elimina_e_annulla(b):
     c = Ctx(b)
     c.card('Leg extension').click(); c.save()

@@ -213,8 +213,15 @@ const directLog = (id) => state.logs.find((l) => l.exId === id && l.date === iso
 const doneLog = (id) => directLog(id) || state.logs.find((l) => l.replaces === id && l.date === isoDay());
 const exIcon = (ex, cls) => icon(ex.icon || KIND_ICON[ex.kind], cls);
 const logKgs = (l) => (Array.isArray(l.kgs) && l.kgs.length ? l.kgs : l.reps.map(() => l.kg));
+// Una registrazione può essere "in corso": si salva a ogni ✓ e solo le serie spuntate contano
+const isComplete = (l) => !!l && l.complete !== false;
+const doneMask = (l) => (Array.isArray(l.done) ? l.done : l.reps.map(() => true));
+const effReps = (l) => l.reps.filter((_, i) => doneMask(l)[i]);
+const effKgs = (l) => logKgs(l).filter((_, i) => doneMask(l)[i]);
+const setsDone = (l) => doneMask(l).filter(Boolean).length;
 const fmtLogKg = (l) => {
-  const k = logKgs(l);
+  const k = effKgs(l);
+  if (!k.length) return '—';
   return k.every((x) => x === k[0]) ? fmtKg(l.kg) : `${k.map(fmtNum).join('/')} kg`;
 };
 
@@ -237,8 +244,8 @@ function lastSession() {
 }
 
 /* ---------- progressione ---------- */
-const hitAll = (ex, log) => log.reps.length >= ex.sets && log.reps.every((r) => Number(r) >= ex.reps);
-const sameKg = (log) => { const k = logKgs(log); return k.every((x) => x === k[0]); };
+const hitAll = (ex, log) => { const r = effReps(log); return r.length >= ex.sets && r.every((x) => Number(x) >= ex.reps); };
+const sameKg = (log) => { const k = effKgs(log); return k.every((x) => x === k[0]); };
 const deloadKg = (ex, kg) => {
   const step = Number(ex.step) || 0;
   const target = kg * 0.9;
@@ -395,15 +402,24 @@ function openWeekday(wd) {
   });
 }
 
+// apre la registrazione giusta, anche se l'esercizio è in corso con un'alternativa
+function logTarget(ex) {
+  const l = doneLog(ex.id);
+  return l?.replaces ? `data-log="${l.exId}" data-replaces="${ex.id}"` : `data-log="${ex.id}"`;
+}
+
 function hero(plan, list) {
   const total = list.length;
-  const done = list.filter((e) => doneLog(e.id)).length;
-  const next = list.find((e) => !doneLog(e.id));
+  const done = list.filter((e) => isComplete(doneLog(e.id))).length;
+  const next = list.find((e) => !isComplete(doneLog(e.id)));
   const pct = total ? Math.round((done / total) * 100) : 0;
   const d = new Date();
   const when = `${WEEKDAYS[d.getDay()]} ${d.getDate()}/${pad(d.getMonth() + 1)}`;
   const info = `${esc(plan.name)} · ${total} esercizi · ≈ ${planMinutes(plan)} min`;
-  if (done === 0) {
+  const nextLive = next && doneLog(next.id) && !isComplete(doneLog(next.id));
+  const started = done > 0 || list.some((e) => doneLog(e.id));
+  const nextLabel = nextLive ? 'Riprendi' : 'Prossimo';
+  if (!started) {
     return `<section class="hero">
       <p class="hero-k">${esc(when)}</p>
       <h2>Pronto ad allenarti?</h2>
@@ -418,11 +434,11 @@ function hero(plan, list) {
       <div class="ring" style="--p:${pct}"><span>${done}/${total}</span></div>
       <div>
         <p class="hero-k">${esc(when)} · ${esc(plan.name)}</p>
-        <h2>${next ? 'Avanti così!' : 'Allenamento completato 💪'}</h2>
+        <h2>${!next ? 'Allenamento completato 💪' : done === 0 ? 'Allenamento in corso' : 'Avanti così!'}</h2>
         <p class="hint">${next ? `${total - done} esercizi rimasti` : 'Ottimo lavoro. Ricordati un po\' di stretching.'}${durLine}</p>
       </div>
     </div>
-    ${next ? `<button type="button" class="primary wide big" data-log="${next.id}">Prossimo: ${esc(next.name)}</button>` : ''}
+    ${next ? `<button type="button" class="primary wide big" ${logTarget(next)}>${nextLabel}: ${esc(next.name)}</button>` : ''}
   </section>`;
 }
 
@@ -443,20 +459,22 @@ function renderToday() {
         const hist = logsOf(ex.id);
         const lastLog = hist[hist.length - 1];
         const t = doneLog(ex.id);
+        const live = t && !isComplete(t);
         const sub = t?.replaces ? exById(t.exId) : null;
-        const [label, cls] = VERDICTS[status(ex, hist)];
-        const info = sub ? `fatto con ${esc(sub.name)}`
+        const [label, cls] = VERDICTS[status(ex, hist.filter((l) => l !== t))];
+        const info = sub ? `${live ? 'in corso con' : 'fatto con'} ${esc(sub.name)}`
+          : live ? `${setsDone(t)} di ${t.reps.length} serie fatte${t.kg != null ? ` · ${fmtKg(t.kg)}` : ''}`
           : noWeight(ex)
             ? `${ex.sets}×${ex.reps}${repUnit(ex)} · ${KINDS[ex.kind].label.toLowerCase()}`
             : `${ex.sets}×${ex.reps} · ${lastLog?.kg != null ? fmtKg(lastLog.kg) : ex.start ? `parti da ${fmtKg(ex.start)}` : 'peso da scegliere'}`;
-        return `<li><button type="button" class="card ex ${t ? 'is-done' : ''}" data-log="${sub ? sub.id : ex.id}" ${sub ? `data-replaces="${ex.id}"` : ''}>
-          <span class="tile">${exIcon(sub || ex)}${t ? '<span class="tick">✓</span>' : ''}</span>
+        return `<li><button type="button" class="card ex ${t && !live ? 'is-done' : ''} ${live ? 'is-live' : ''}" data-log="${sub ? sub.id : ex.id}" ${sub ? `data-replaces="${ex.id}"` : ''}>
+          <span class="tile">${exIcon(sub || ex)}${t && !live ? '<span class="tick">✓</span>' : ''}</span>
           <span class="card-main">
             <span class="name">${esc(ex.name)}</span>
             ${ex.muscle ? `<span class="muscle">${esc(ex.muscle)}</span>` : ''}
             <span class="meta">${info}</span>
           </span>
-          ${t ? '<span class="badge done">Fatto</span>' : `<span class="badge ${cls}">${label}</span>`}
+          ${live ? `<span class="badge live">In corso ${setsDone(t)}/${t.reps.length}</span>` : t ? '<span class="badge done">Fatto</span>' : `<span class="badge ${cls}">${label}</span>`}
         </button></li>`;
       }).join('')}
     </ul>
@@ -489,7 +507,7 @@ function openLog(exId, opts = {}) {
   const existing = replaces
     ? state.logs.find((l) => l.exId === exId && l.replaces === replaces && l.date === isoDay())
     : directLog(exId);
-  const hist = logsOf(exId).filter((l) => l !== existing);
+  const hist = logsOf(exId).filter((l) => l.id !== existing?.id);
   const prev = hist[hist.length - 1];
   const nw = noWeight(ex);
   const timed = ex.kind === 'timed';
@@ -513,7 +531,7 @@ function openLog(exId, opts = {}) {
       : st === 'done' && timed ? '<p class="tip up">Obiettivo raggiunto: puoi aggiungere 5–10 secondi.</p>'
       : st === 'keep' ? '<p class="tip keep">Resta su questo peso finché non completi tutte le serie.</p>' : '';
     prevBox = `<div class="prev"><span class="hint">Ultima volta · ${fmtShort(prev.date)}</span>
-      <strong>${nw ? '' : fmtLogKg(prev) + ' · '}${prev.reps.join(' · ')}${timed ? ' secondi' : ' rip'}</strong>${tip}</div>`;
+      <strong>${nw ? '' : fmtLogKg(prev) + ' · '}${effReps(prev).join(' · ') || '—'}${timed ? ' secondi' : ' rip'}${isComplete(prev) ? '' : ` <small>(${setsDone(prev)} di ${prev.reps.length} serie)</small>`}</strong>${tip}</div>`;
   } else {
     prevBox = `<div class="prev"><span class="hint">Prima volta</span>
       <p class="tip">${nw ? 'Concentrati sulla tecnica, senza fretta.'
@@ -542,7 +560,7 @@ function openLog(exId, opts = {}) {
       ${stepper('kg', kg, ex.step > 0 ? ex.step : 1, 'step="0.25" inputmode="decimal" placeholder="kg"')}</label>`}
     <div class="field"><span>Serie <small>· ${timed ? 'secondi per serie, ' : nw ? '' : 'kg e ripetizioni per serie, '}tocca ✓ quando finisci</small></span>
       <ol class="setlist ${nw ? 'nw' : ''}">
-        ${reps.map((r, i) => `<li class="setrow ${existing ? 'ok' : ''}" data-set="${i}">
+        ${reps.map((r, i) => `<li class="setrow ${existing && doneMask(existing)[i] ? 'ok' : ''}" data-set="${i}">
           <span class="setn">${i + 1}</span>
           ${nw ? '' : `<label class="setkg"><input name="k${i}" type="number" min="0" step="0.25" inputmode="decimal" value="${kgs[i] ?? ''}" aria-label="Kg serie ${i + 1}"><small>kg</small></label>`}
           ${stepper('r' + i, r, timed ? 5 : 1, 'inputmode="numeric" aria-label="Serie ' + (i + 1) + '"')}
@@ -553,10 +571,11 @@ function openLog(exId, opts = {}) {
     <label class="field"><span>Fatica: <output name="rpeOut">${rpe} · ${EFFORT[rpe]}</output></span>
       <input type="range" name="rpe" min="1" max="10" value="${rpe}"></label>
     <label class="field"><span>Note</span><input name="note" type="text" value="${esc(existing?.note)}" placeholder="es. sedile 4, fastidio alla spalla…"></label>
+    <p class="autosave hint" ${existing ? '' : 'hidden'}>💾 Salvato automaticamente: puoi chiudere e riprendere quando vuoi.</p>
     <div class="sheet-foot">
-      ${existing ? '<button type="button" class="icon danger-t" data-act="del" aria-label="Elimina">🗑</button>' : ''}
+      <button type="button" class="icon danger-t" data-act="del" aria-label="Elimina" ${existing ? '' : 'hidden'}>🗑</button>
       <button value="cancel" formnovalidate class="ghost">Chiudi</button>
-      <button value="save" class="primary grow">${existing ? 'Aggiorna' : 'Salva esercizio'}</button>
+      <button value="save" class="primary grow">${existing && isComplete(existing) ? 'Aggiorna' : 'Salva esercizio'}</button>
     </div>`, {
     input: (e) => {
       const t = e.target;
@@ -564,52 +583,104 @@ function openLog(exId, opts = {}) {
       // il peso principale si copia sulle serie che non hai cambiato a mano
       if (t.name === 'kg') form.querySelectorAll('.setkg input:not([data-own])').forEach((k) => { k.value = t.value; });
       if (/^k\d+$/.test(t.name)) t.dataset.own = '1';
+      if (current) schedulePersist();
     },
     swap: (b) => openLog(b.dataset.id, { replaces: exId }),
-    set: (b) => {
+    set: async (b) => {
       const row = b.closest('.setrow');
       const nowOk = !row.classList.contains('ok');
       row.classList.toggle('ok', nowOk);
       buzz(nowOk ? 20 : 8);
-      if (!nowOk) return;
-      touchSession();
+      if (nowOk) touchSession();
       const rows = [...form.querySelectorAll('.setrow')];
-      if (rows.every((r) => r.classList.contains('ok'))) {
+      const all = rows.every((r) => r.classList.contains('ok'));
+      await persist();
+      if (!nowOk) return;
+      if (all) {
         stopRest(false);
-        form.querySelector('button[value="save"]').classList.add('pulse');
+        const btn = form.querySelector('button[value="save"]');
+        btn.textContent = 'Fatto ✓ Chiudi';
+        btn.classList.add('pulse');
+        toast('Esercizio completato e salvato 💪');
       } else if (state.settings.autoRest) startRest();
     },
     del: async () => {
+      if (!current) return;
       if (!await ask({ title: 'Eliminare la registrazione di oggi?', ok: 'Elimina', danger: true })) return;
-      const snap = clone(existing);
-      await db.del('logs', existing.id);
+      const snap = clone(current);
+      await db.del('logs', current.id);
+      current = null;
       await load(); closeDialog(); render();
       toast('Registrazione eliminata', async () => { await db.put('logs', snap); await load(); render(); });
     },
-    save: async (fd) => {
-      const log = existing ? { ...existing } : { id: uid(), exId, date: isoDay(), ts: Date.now(), planId: activePlan()?.id };
-      if (replaces) log.replaces = replaces;
-      log.reps = reps.map((_, i) => Math.max(0, Number(fd.get('r' + i)) || 0));
-      if (nw) {
-        log.kg = null; delete log.kgs;
-      } else {
-        const main = fd.get('kg') === '' ? null : round(Number(fd.get('kg')));
-        const perSet = reps.map((_, i) => (fd.get('k' + i) === '' ? main : round(Number(fd.get('k' + i)))));
-        const vals = perSet.filter((x) => x != null);
-        log.kg = vals.length ? Math.max(...vals) : null;
-        log.kgs = log.kg == null ? undefined : perSet.map((x) => x ?? log.kg);
-      }
-      log.rpe = Number(fd.get('rpe'));
-      log.note = String(fd.get('note') || '').trim();
-      await db.put('logs', log);
+    save: async () => {
+      // "Salva" senza spunte = tutte le serie fatte (come nelle versioni precedenti)
+      form.querySelectorAll('.setrow').forEach((r) => r.classList.add('ok'));
+      await persist({ complete: true });
       await touchSession(true);
-      await load(); render();
       buzz([15, 60, 15]);
       const after = status(ex, logsOf(exId));
       toast(after === 'up' ? 'Salvato · la prossima volta aumenta! 💪' : 'Salvato ✓');
     },
+    close: () => flushPersist(),
   });
+
+  /* salvataggio automatico */
+  let current = existing ? { ...existing } : null;
+  let chain = Promise.resolve();
+  let timerId = null;
+  function snapshot(complete) {
+    const fd = new FormData(form);
+    const done = [...form.querySelectorAll('.setrow')].map((r) => r.classList.contains('ok'));
+    const log = current ? { ...current } : { id: uid(), exId, date: isoDay(), ts: Date.now(), planId: activePlan()?.id };
+    if (replaces) log.replaces = replaces;
+    log.reps = reps.map((_, i) => Math.max(0, Number(fd.get('r' + i)) || 0));
+    if (nw) {
+      log.kg = null; delete log.kgs;
+    } else {
+      const main = fd.get('kg') === '' ? null : round(Number(fd.get('kg')));
+      const perSet = reps.map((_, i) => (fd.get('k' + i) === '' ? main : round(Number(fd.get('k' + i)))));
+      const vals = perSet.filter((x, i) => x != null && done[i]);
+      const any = perSet.filter((x) => x != null);
+      log.kg = vals.length ? Math.max(...vals) : any.length ? Math.max(...any) : null;
+      log.kgs = any.length ? perSet.map((x) => x ?? log.kg) : undefined;
+    }
+    log.done = done;
+    log.complete = complete || done.every(Boolean);
+    log.rpe = Number(fd.get('rpe'));
+    log.note = String(fd.get('note') || '').trim();
+    return log;
+  }
+  async function write(complete) {
+    const log = snapshot(complete);
+    if (!log.complete && !log.done.some(Boolean)) {
+      // nessuna serie spuntata: niente bozza da conservare
+      if (current) { await db.del('logs', current.id); current = null; }
+    } else {
+      await db.put('logs', log);
+      current = log;
+    }
+    form.querySelector('.autosave').hidden = !current;
+    form.querySelector('[data-act="del"]').hidden = !current;
+    await load();
+    render();
+  }
+  function persist({ complete = false } = {}) {
+    clearTimeout(timerId); timerId = null;
+    chain = chain.then(() => write(complete)).catch(() => toast('Errore nel salvataggio'));
+    return chain;
+  }
+  function schedulePersist() {
+    clearTimeout(timerId);
+    timerId = setTimeout(() => persist(), 500);
+  }
+  function flushPersist() {
+    if (timerId) persist();
+  }
+  pendingFlush = flushPersist;
 }
+// salva subito le modifiche in sospeso se l'app va in background
+let pendingFlush = null;
 
 /* ---------- Progressi ---------- */
 function chart(points, unit) {
@@ -638,7 +709,7 @@ function stats() {
   const days = [...new Set(state.logs.map((l) => l.date))];
   const monday = weekDates()[0];
   const thisWeek = days.filter((d) => d >= isoDay(monday)).length;
-  const sets = state.logs.reduce((a, l) => a + l.reps.length, 0);
+  const sets = state.logs.reduce((a, l) => a + setsDone(l), 0);
   const durs = state.sessions.map(sessionMin).filter(Boolean);
   const avg = durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null;
   return `<div class="stats">
@@ -695,7 +766,7 @@ function renderHistory() {
     </section>
     ${logs.length ? `<ul class="log-list">${logs.slice().reverse().map((l) => `
       <li><span class="d">${fmtShort(l.date)}</span>
-        <span class="v">${nw ? '' : `<strong>${fmtLogKg(l)}</strong> · `}${l.reps.join(' · ')}${timed ? ' s' : ''}${l.rpe ? ` <small>· fatica ${l.rpe}</small>` : ''}${l.replaces && exById(l.replaces) ? `<br><small>↔︎ al posto di ${esc(exById(l.replaces).name)}</small>` : ''}${l.note ? `<br><small>${esc(l.note)}</small>` : ''}</span>
+        <span class="v">${nw ? '' : `<strong>${fmtLogKg(l)}</strong> · `}${effReps(l).join(' · ') || '—'}${timed ? ' s' : ''}${isComplete(l) ? '' : ` <small class="live-t">· ${setsDone(l)}/${l.reps.length} serie</small>`}${l.rpe ? ` <small>· fatica ${l.rpe}</small>` : ''}${l.replaces && exById(l.replaces) ? `<br><small>↔︎ al posto di ${esc(exById(l.replaces).name)}</small>` : ''}${l.note ? `<br><small>${esc(l.note)}</small>` : ''}</span>
         <button type="button" class="icon" data-dellog="${l.id}" aria-label="Elimina">🗑</button></li>`).join('')}</ul>`
       : '<p class="empty">Ancora nessuna registrazione per questo esercizio.</p>'}
     ${weekTable()}`;
@@ -942,7 +1013,7 @@ async function renderData() {
       <h3>Zona pericolosa</h3>
       <button type="button" class="danger" data-reset>Cancella tutto e ripristina le schede iniziali</button>
     </section>
-    <p class="hint center">Gym · v5</p>`;
+    <p class="hint center">Gym · v6</p>`;
 }
 
 async function exportData() {
@@ -1074,7 +1145,7 @@ function openDialog(html, h = {}) {
   form.scrollTop = 0;
 }
 function closeDialog() { if (dlg.open) dlg.close(); }
-dlg.addEventListener('close', () => floatTo(document.body));
+dlg.addEventListener('close', () => { handlers.close?.(); floatTo(document.body); });
 
 // Conferma o richiesta di testo dentro l'app (al posto di confirm/prompt)
 function ask({ title, text = '', ok = 'OK', danger = false, input = null }) {
@@ -1187,7 +1258,7 @@ view.addEventListener('change', async (e) => {
 });
 
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) return;
+  if (document.hidden) { pendingFlush?.(); return; }
   await applyWeekPlan();
   if (state.tab === 'today') render();
 });
