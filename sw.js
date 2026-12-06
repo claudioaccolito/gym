@@ -2,7 +2,7 @@
 // VERSION viene sostituita automaticamente dalla GitHub Action a ogni pubblicazione:
 // un sw.js diverso fa scaricare al browser la nuova versione, che resta "in attesa"
 // finché non tocchi "Aggiorna" nell'app (così non cambia a metà allenamento).
-const VERSION = 'dev';
+const VERSION = 'a0cb47b';
 const CACHE = `gym-${VERSION}`;
 const ASSETS = [
   './',
