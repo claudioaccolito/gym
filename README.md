@@ -7,6 +7,7 @@ Diario di allenamento in palestra, come PWA in JavaScript puro: nessun framework
 ## Funzioni
 
 - **Icone e istruzioni:** ogni esercizio ha un pittogramma dell'attrezzo, i muscoli coinvolti e i passaggi di "Come si esegue".
+- **Più schede:** *Rodaggio* (la scheda della palestra), *Completo A* e *Completo B* (corpo intero, ~45 min, da alternare), più quelle che crei tu. Ogni scheda mostra la durata stimata; lo storico di un esercizio è condiviso tra le schede.
 - **Oggi:** avanzamento dell'allenamento (es. 3/9) con il pulsante per il prossimo esercizio, e gli esercizi della scheda con l'ultimo peso e l'indicazione *↑ Aumenta / = Mantieni*. Tocchi un esercizio, l'app ti propone il peso (già aumentato se l'ultima volta hai completato tutte le serie) e segni le ripetizioni serie per serie, la fatica (1–10) e le note.
 - **Serie una alla volta:** tocchi ✓ a fine serie e parte da solo il timer di recupero (si disattiva in Scheda).
 - **Timer di recupero** (90 s di default, regolabile) con vibrazione e beep; tiene lo schermo acceso mentre conta.
@@ -72,5 +73,7 @@ icons/                icone
 // esercizio
 { id, name, kind: 'machine'|'dumbbell'|'barbell'|'bodyweight', sets, reps, step, setup, order, icon, muscle, tips: [] }
 // registrazione
-{ id, exId, date: 'YYYY-MM-DD', ts, kg, reps: [10, 10, 9], rpe, note }
+{ id, exId, planId, date: 'YYYY-MM-DD', ts, kg, reps: [10, 10, 9], rpe, note }
+// scheda (in meta 'plans')
+{ id, name, desc, items: [exId, ...] }
 ```

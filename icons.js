@@ -39,6 +39,34 @@ const RAW = {
     eq: '<path d="M8 6h48M8 6v52M56 6v52M22 46h20"/><rect x="13" y="12" width="5" height="18" rx="2"/><rect x="46" y="12" width="5" height="18" rx="2"/>',
     body: '<circle cx="32" cy="13" r="5"/><path d="M32 19v25M28 46l-3 12M36 46l3 12M32 24H18v-8M32 24h14v-8"/>',
   },
+  'leg-press': {
+    eq: '<path d="M6 34l14 20h12M40 56l18-36"/><path d="M44 22l12 6" stroke-width="4"/>',
+    body: '<circle cx="11" cy="30" r="5"/><path d="M14 36l10 14M24 50l12-14 12-8M16 40l8 2"/>',
+  },
+  'seated-row': {
+    eq: '<path d="M4 54h56M54 36v18M58 44H40"/>',
+    body: '<circle cx="18" cy="20" r="5"/><path d="M18 26v22M18 48l32-2M18 31l10 10h12"/>',
+  },
+  'shoulder-press': {
+    eq: '<path d="M14 8v40M14 44h24M52 4v54M44 58h16M28 6h12"/>',
+    body: '<circle cx="22" cy="14" r="5"/><path d="M22 20v22M22 42h14v14M22 25l9-7 3-12"/>',
+  },
+  'leg-curl': {
+    eq: '<path d="M6 42h44M12 42v14M44 42v14"/><circle cx="52" cy="22" r="4"/>',
+    body: '<circle cx="11" cy="33" r="5"/><path d="M16 36h20M36 36h10l4-12M20 37l4 4"/>',
+  },
+  'calf-raise': {
+    eq: '<rect x="18" y="50" width="26" height="8" rx="1"/><path d="M52 44V26M47 31l5-5 5 5"/>',
+    body: '<circle cx="31" cy="8" r="5"/><path d="M31 14v22M31 36l-2 12M31 36l3 12M29 48l3 2M34 48l3 2M31 20l-8 12M31 20l8 12"/>',
+  },
+  plank: {
+    eq: '<path d="M4 54h56"/>',
+    body: '<circle cx="11" cy="34" r="5"/><path d="M16 38l38 10M18 39l-2 9h10M54 48l2 4"/>',
+  },
+  'face-pull': {
+    eq: '<path d="M56 4v54M48 58h14M56 18L38 16"/>',
+    body: '<circle cx="22" cy="12" r="5"/><path d="M22 18v22M22 40l-6 18M22 40l6 18M22 23l8-8 8 1M22 26l9-4 7-6"/>',
+  },
   // icone generiche per esercizi aggiunti a mano
   machine: {
     eq: '<path d="M14 6v52M50 6v52M8 58h48M14 10h36M32 10v10"/><rect x="24" y="30" width="16" height="22" rx="2"/><path d="M24 37h16M24 44h16"/>',

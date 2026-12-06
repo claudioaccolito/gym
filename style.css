@@ -349,3 +349,16 @@ dialog .timer { bottom: calc(76px + env(safe-area-inset-bottom)); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- schede multiple (v4) ---------- */
+.chips.plans { margin-bottom: 8px; }
+.chips.plans .chip { padding: 8px 14px; font-weight: 600; }
+.chip.add { border-style: dashed; color: var(--accent); background: transparent; }
+.last { margin: 0 0 12px; }
+.plan-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.plan-title h3 { margin: 0; }
+.plan-tools { display: flex; flex: none; }
+.plan-head .hint { margin: 8px 0; }
+.active-t { color: var(--up); font-weight: 650; }
+.move .icon { min-height: 34px; padding: 4px 8px; }
+.pick { margin-top: 12px; }
