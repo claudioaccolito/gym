@@ -18,6 +18,8 @@
     <span id="subtitle"></span>
   </header>
 
+  <button type="button" id="update" class="update" hidden>✨ Nuova versione disponibile · <strong>Aggiorna</strong></button>
+
   <main id="view" aria-live="polite"></main>
 
   <div id="timer" class="timer" hidden>
@@ -35,6 +37,17 @@
   </nav>
 
   <dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>
+  <dialog id="ask" class="ask">
+    <form method="dialog">
+      <h3></h3>
+      <p></p>
+      <input type="text" name="answer" hidden>
+      <div class="ask-actions">
+        <button value="yes" class="primary">OK</button>
+        <button value="no" formnovalidate class="ghost">Annulla</button>
+      </div>
+    </form>
+  </dialog>
   <div id="toast" class="toast" hidden></div>
 </body>
 </html>

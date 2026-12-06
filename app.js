@@ -14,7 +14,9 @@ const fmtNum = (n) => round(n).toLocaleString('it-IT');
 const fmtKg = (n) => (n == null || n === '' || Number.isNaN(n) ? '—' : `${fmtNum(n)} kg`);
 const dayNum = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
 const buzz = (p = 12) => navigator.vibrate?.(p);
+const clone = (o) => JSON.parse(JSON.stringify(o));
 const WEEKDAYS = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+const WD_SHORT = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
 
 const KINDS = {
   machine: { label: 'Macchina', hint: 'kg della piastra' },
@@ -69,6 +71,23 @@ const EXTRA = [
     tips: ['Avambracci a terra, gomiti sotto le spalle', 'Corpo in linea da testa a talloni', 'Non alzare né far cadere il bacino', 'Respira normalmente; quando completi tutto aggiungi 5–10 secondi'] },
 ];
 
+// Alternative quando l'attrezzo è occupato (per nome)
+const DEFAULT_ALTS = {
+  'Chest press': ['Panca piana manubri', 'Pectoral machine'],
+  'Panca piana manubri': ['Chest press'],
+  'Pectoral machine': ['Chest press', 'Panca piana manubri'],
+  'Lat machine – presa larga': ['Pulley basso (rematore seduto)'],
+  'Pulley basso (rematore seduto)': ['Lat machine – presa larga'],
+  'Leg press': ['Leg extension'],
+  'Leg extension': ['Leg press'],
+  'Curl Scott': ['Curl manubri in piedi'],
+  'Curl manubri in piedi': ['Curl Scott'],
+  'Crunch': ['Tocco talloni', 'Plank'],
+  'Tocco talloni': ['Crunch', 'Plank'],
+  'Plank': ['Crunch'],
+  'Face pull': ['Pulley basso (rematore seduto)'],
+};
+
 const PLAN_DEFS = [
   { id: 'full-a', name: 'Completo A', desc: 'Corpo intero: gambe, petto, dorso, spalle e core. Alternala con la B.',
     names: ['Leg press', 'Chest press', 'Pulley basso (rematore seduto)', 'Shoulder press macchina', 'Leg curl', 'Plank'] },
@@ -77,15 +96,26 @@ const PLAN_DEFS = [
 ];
 const RODAGGIO = { id: 'rodaggio', name: 'Rodaggio', desc: 'La scheda della palestra per le prime 2–3 settimane.' };
 
+// Attività del programma settimanale (oltre alle schede)
+const RUNS = {
+  'run-easy': { label: 'Corsa facile', badge: '🏃' },
+  'run-int': { label: 'Ripetute / qualità', badge: '⚡' },
+  'run-long': { label: 'Lungo', badge: '🛣️' },
+  rest: { label: 'Riposo', badge: '💤' },
+};
+const LEG_MUSCLES = /quadricipiti|femorali|glutei|polpacci/i;
+
 const KIND_ICON = { machine: 'machine', dumbbell: 'dumbbell', barbell: 'barbell', bodyweight: 'bodyweight', timed: 'plank' };
 const TITLES = { today: 'Oggi', history: 'Progressi', plan: 'Schede', data: 'Dati' };
+const SCHEMA = 5;
 
 const state = {
   tab: 'today',
   exercises: [],
   logs: [],
   plans: [],
-  settings: { startDate: isoDay(), restSec: 90, autoRest: true, lastBackup: null, activePlan: 'rodaggio' },
+  sessions: [],
+  settings: { startDate: isoDay(), restSec: 90, autoRest: true, lastBackup: null, activePlan: 'rodaggio', week: {}, weekAppliedOn: null },
   histEx: null,
   planView: null,
 };
@@ -98,11 +128,14 @@ async function load() {
   state.logs = await db.all('logs');
   const s = await db.get('meta', 'settings');
   if (s) Object.assign(state.settings, s.value);
+  state.settings.week ||= {};
   state.plans = (await db.get('meta', 'plans'))?.value || [];
+  state.sessions = (await db.get('meta', 'sessions'))?.value || [];
 }
 
 const saveSettings = () => db.put('meta', { key: 'settings', value: { ...state.settings } });
 const savePlans = () => db.put('meta', { key: 'plans', value: state.plans });
+const saveSessions = () => db.put('meta', { key: 'sessions', value: state.sessions });
 
 async function seed() {
   for (const [i, d] of DEFAULTS.entries()) {
@@ -115,26 +148,36 @@ async function seed() {
 
 // Aggiornamenti dei dati delle versioni precedenti
 async function migrate() {
-  let changed = false;
   // v2: icona, muscoli e consigli
   for (const ex of state.exercises) {
     if (ex.icon) continue;
     const d = DEFAULTS.find((x) => x.name === ex.name);
     Object.assign(ex, { icon: d?.icon || KIND_ICON[ex.kind], muscle: d?.muscle || '', tips: d?.tips || [] });
     await db.put('exercises', ex);
-    changed = true;
   }
   // v3: peso di partenza
-  const v = (await db.get('meta', 'schema'))?.value || 1;
+  let v = (await db.get('meta', 'schema'))?.value || 1;
   if (v < 3) {
     for (const ex of state.exercises) {
       const d = DEFAULTS.find((x) => x.name === ex.name);
-      if (d?.start && ex.start == null) { ex.start = d.start; await db.put('exercises', ex); changed = true; }
+      if (d?.start && ex.start == null) { ex.start = d.start; await db.put('exercises', ex); }
     }
-    await db.put('meta', { key: 'schema', value: 3 });
   }
-  if (changed) await load();
+  await load();
+  // v4: schede multiple
   await ensurePlans();
+  // v5: alternative
+  v = (await db.get('meta', 'schema'))?.value || 1;
+  if (v < 5) {
+    const byName = (n) => state.exercises.find((e) => e.name === n);
+    for (const ex of state.exercises) {
+      if (Array.isArray(ex.alts)) continue;
+      ex.alts = (DEFAULT_ALTS[ex.name] || []).map(byName).filter(Boolean).map((e) => e.id);
+      await db.put('exercises', ex);
+    }
+    await db.put('meta', { key: 'schema', value: SCHEMA });
+    await load();
+  }
 }
 
 // v4: più schede. Gli esercizi esistenti formano la scheda "Rodaggio".
@@ -164,13 +207,21 @@ const planExercises = (plan) => (plan?.items || []).map(exById).filter(Boolean);
 const logsOf = (id) => state.logs
   .filter((l) => l.exId === id)
   .sort((a, b) => (a.date === b.date ? a.ts - b.ts : a.date < b.date ? -1 : 1));
-const todayLog = (id) => state.logs.find((l) => l.exId === id && l.date === isoDay());
+// registrazione di oggi fatta proprio con questo esercizio
+const directLog = (id) => state.logs.find((l) => l.exId === id && l.date === isoDay() && !l.replaces);
+// esercizio della scheda fatto oggi, direttamente o con un'alternativa
+const doneLog = (id) => directLog(id) || state.logs.find((l) => l.replaces === id && l.date === isoDay());
 const exIcon = (ex, cls) => icon(ex.icon || KIND_ICON[ex.kind], cls);
+const logKgs = (l) => (Array.isArray(l.kgs) && l.kgs.length ? l.kgs : l.reps.map(() => l.kg));
+const fmtLogKg = (l) => {
+  const k = logKgs(l);
+  return k.every((x) => x === k[0]) ? fmtKg(l.kg) : `${k.map(fmtNum).join('/')} kg`;
+};
 
 // Durata stimata: riscaldamento + lavoro + recuperi + cambio attrezzo
-function planMinutes(plan) {
+function planMinutes(plan, warmup = true) {
   const rest = state.settings.restSec;
-  let sec = 10 * 60;
+  let sec = warmup ? 10 * 60 : 0;
   for (const ex of planExercises(plan)) {
     const work = ex.kind === 'timed' ? ex.reps : Math.max(30, ex.reps * 4);
     sec += ex.sets * work + (ex.sets - 1) * rest + 60;
@@ -185,19 +236,87 @@ function lastSession() {
   return { date: last.date, plan: planById(last.planId) };
 }
 
-function verdict(ex, log) {
-  if (!log) return 'new';
-  const hit = log.reps.length >= ex.sets && log.reps.every((r) => Number(r) >= ex.reps);
-  if (noWeight(ex)) return hit ? 'done' : 'cont';
-  return hit ? 'up' : 'keep';
+/* ---------- progressione ---------- */
+const hitAll = (ex, log) => log.reps.length >= ex.sets && log.reps.every((r) => Number(r) >= ex.reps);
+const sameKg = (log) => { const k = logKgs(log); return k.every((x) => x === k[0]); };
+const deloadKg = (ex, kg) => {
+  const step = Number(ex.step) || 0;
+  const target = kg * 0.9;
+  const out = step > 0 ? Math.floor(target / step) * step : round(target);
+  return Math.max(step || 0, round(out));
+};
+
+// Esito considerando lo storico: nuovo, aumenta, mantieni, stallo (scarico), obiettivo/continua
+function status(ex, history) {
+  const last = history[history.length - 1];
+  if (!last) return 'new';
+  if (noWeight(ex)) return hitAll(ex, last) ? 'done' : 'cont';
+  if (hitAll(ex, last) && sameKg(last)) return 'up';
+  const last3 = history.slice(-3);
+  if (last3.length === 3 && last3.every((l) => l.kg != null && l.kg === last.kg && !(hitAll(ex, l) && sameKg(l)))) return 'stall';
+  return 'keep';
 }
 const VERDICTS = {
   new: ['Nuovo', 'muted'],
   up: ['↑ Aumenta', 'up'],
   keep: ['= Mantieni', 'keep'],
+  stall: ['↓ Scarica', 'down'],
   done: ['✓ Obiettivo', 'up'],
   cont: ['= Continua', 'keep'],
 };
+
+/* ---------- sessioni (durata reale) ---------- */
+const sessionToday = (planId) => state.sessions.find((s) => s.date === isoDay() && s.planId === planId);
+async function touchSession(end = false) {
+  const planId = activePlan()?.id;
+  if (!planId) return;
+  let s = sessionToday(planId);
+  if (!s) { s = { date: isoDay(), planId, start: Date.now(), end: null }; state.sessions.push(s); }
+  if (end) s.end = Date.now();
+  await saveSessions();
+}
+const sessionMin = (s) => (s?.start && s?.end ? Math.max(1, Math.round((s.end - s.start) / 60000)) : null);
+
+/* ---------- settimana ---------- */
+function weekDates() {
+  const now = new Date();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  return [...Array(7)].map((_, i) => new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i));
+}
+const actOf = (wd) => state.settings.week?.[wd] || '';
+function actInfo(act) {
+  if (!act) return { label: 'Libero', badge: '·' };
+  if (act.startsWith('plan:')) {
+    const p = planById(act.slice(5));
+    if (!p) return { label: 'Libero', badge: '·' };
+    const short = p.id === 'rodaggio' ? 'R' : p.id === 'full-a' ? 'A' : p.id === 'full-b' ? 'B' : p.name.slice(0, 1).toUpperCase();
+    return { label: p.name, badge: short, plan: p };
+  }
+  return RUNS[act] || { label: 'Libero', badge: '·' };
+}
+const legsHeavy = (plan) => planExercises(plan).filter((e) => LEG_MUSCLES.test(e.muscle || '') && !noWeight(e)).length >= 2;
+
+function weekWarnings() {
+  const out = [];
+  for (let wd = 0; wd < 7; wd++) {
+    const a = actInfo(actOf(wd));
+    const nextAct = actOf((wd + 1) % 7);
+    if (a.plan && legsHeavy(a.plan) && (nextAct === 'run-int' || nextAct === 'run-long')) {
+      out.push(`${WD_SHORT[wd]}: ${a.plan.name} lavora le gambe il giorno prima di ${RUNS[nextAct].label.toLowerCase()}`);
+    }
+  }
+  return out;
+}
+
+// Se il programma prevede una scheda oggi, la rende attiva (una volta al giorno)
+async function applyWeekPlan() {
+  const today = isoDay();
+  if (state.settings.weekAppliedOn === today) return;
+  const a = actInfo(actOf(new Date().getDay()));
+  state.settings.weekAppliedOn = today;
+  if (a.plan && !state.logs.some((l) => l.date === today)) state.settings.activePlan = a.plan.id;
+  await saveSettings();
+}
 
 /* ---------- navigazione ---------- */
 function setTab(tab) {
@@ -231,10 +350,55 @@ function backupBanner() {
   return `<button type="button" class="banner" data-goto="data"><span>💾</span><span><strong>${msg}</strong><br><small>Tocca per salvare una copia dei tuoi dati</small></span></button>`;
 }
 
+function weekStrip() {
+  const dates = weekDates();
+  const today = isoDay();
+  const warns = weekWarnings();
+  const empty = !Object.values(state.settings.week || {}).some(Boolean);
+  return `<section class="week">
+    <div class="week-head"><strong>La tua settimana</strong><small>${empty ? 'tocca un giorno per programmarlo' : 'tocca per cambiare'}</small></div>
+    <div class="week-days">${dates.map((d) => {
+      const iso = isoDay(d);
+      const wd = d.getDay();
+      const a = actInfo(actOf(wd));
+      const trained = state.logs.some((l) => l.date === iso);
+      return `<button type="button" class="wday ${iso === today ? 'is-today' : ''} ${trained ? 'trained' : ''} ${a.plan ? 'gym' : actOf(wd) ? 'run' : ''}" data-wday="${wd}" aria-label="${WEEKDAYS[wd]}: ${esc(a.label)}">
+        <small>${WD_SHORT[wd]}</small><span>${esc(a.badge)}</span>${trained ? '<i>✓</i>' : ''}</button>`;
+    }).join('')}</div>
+    ${warns.map((w) => `<p class="warn">⚠️ ${esc(w)}</p>`).join('')}
+  </section>`;
+}
+
+function openWeekday(wd) {
+  const cur = actOf(wd);
+  const opts = [
+    ['', 'Nessun programma'],
+    ...state.plans.map((p) => [`plan:${p.id}`, `🏋️ ${p.name}`]),
+    ...Object.entries(RUNS).map(([k, v]) => [k, `${v.badge} ${v.label}`]),
+  ];
+  openDialog(`
+    <h2>${WEEKDAYS[wd][0].toUpperCase() + WEEKDAYS[wd].slice(1)}</h2>
+    <p class="hint">Vale per tutte le settimane. Nei giorni di palestra la scheda giusta si attiva da sola.</p>
+    <div class="radio-list">${opts.map(([v, l]) => `<label class="radio-opt"><input type="radio" name="act" value="${v}" ${v === cur ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>
+    <div class="sheet-foot">
+      <button value="cancel" formnovalidate class="ghost">Annulla</button>
+      <button value="save" class="primary grow">Salva</button>
+    </div>`, {
+    save: async (fd) => {
+      const v = String(fd.get('act') || '');
+      if (v) state.settings.week[wd] = v; else delete state.settings.week[wd];
+      if (wd === new Date().getDay() && v.startsWith('plan:') && !state.logs.some((l) => l.date === isoDay())) {
+        state.settings.activePlan = v.slice(5);
+      }
+      await saveSettings(); render(); toast('Programma aggiornato');
+    },
+  });
+}
+
 function hero(plan, list) {
   const total = list.length;
-  const done = list.filter((e) => todayLog(e.id)).length;
-  const next = list.find((e) => !todayLog(e.id));
+  const done = list.filter((e) => doneLog(e.id)).length;
+  const next = list.find((e) => !doneLog(e.id));
   const pct = total ? Math.round((done / total) * 100) : 0;
   const d = new Date();
   const when = `${WEEKDAYS[d.getDay()]} ${d.getDate()}/${pad(d.getMonth() + 1)}`;
@@ -247,13 +411,15 @@ function hero(plan, list) {
       ${next ? `<button type="button" class="primary wide big" data-log="${next.id}">Inizia: ${esc(next.name)}</button>` : ''}
     </section>`;
   }
+  const mins = sessionMin(sessionToday(plan.id));
+  const durLine = !next && mins ? `<br>Esercizi completati in <strong>${mins} min</strong> (stima ${planMinutes(plan, false)} min, riscaldamento escluso).` : '';
   return `<section class="hero">
     <div class="hero-row">
       <div class="ring" style="--p:${pct}"><span>${done}/${total}</span></div>
       <div>
         <p class="hero-k">${esc(when)} · ${esc(plan.name)}</p>
         <h2>${next ? 'Avanti così!' : 'Allenamento completato 💪'}</h2>
-        <p class="hint">${next ? `${total - done} esercizi rimasti` : 'Ottimo lavoro. Ricordati un po\' di stretching.'}</p>
+        <p class="hint">${next ? `${total - done} esercizi rimasti` : 'Ottimo lavoro. Ricordati un po\' di stretching.'}${durLine}</p>
       </div>
     </div>
     ${next ? `<button type="button" class="primary wide big" data-log="${next.id}">Prossimo: ${esc(next.name)}</button>` : ''}
@@ -274,15 +440,17 @@ function renderToday() {
     ${list.length ? hero(plan, list) : ''}
     ${list.length ? `<ul class="list">
       ${list.map((ex) => {
-        const logs = logsOf(ex.id);
-        const lastLog = logs[logs.length - 1];
-        const t = todayLog(ex.id);
-        const [label, cls] = VERDICTS[verdict(ex, lastLog)];
-        const info = noWeight(ex)
-          ? `${ex.sets}×${ex.reps}${repUnit(ex)} · ${KINDS[ex.kind].label.toLowerCase()}`
-          : `${ex.sets}×${ex.reps} · ${lastLog?.kg != null ? fmtKg(lastLog.kg) : ex.start ? `parti da ${fmtKg(ex.start)}` : 'peso da scegliere'}`;
-        return `<li><button type="button" class="card ex ${t ? 'is-done' : ''}" data-log="${ex.id}">
-          <span class="tile">${exIcon(ex)}${t ? '<span class="tick">✓</span>' : ''}</span>
+        const hist = logsOf(ex.id);
+        const lastLog = hist[hist.length - 1];
+        const t = doneLog(ex.id);
+        const sub = t?.replaces ? exById(t.exId) : null;
+        const [label, cls] = VERDICTS[status(ex, hist)];
+        const info = sub ? `fatto con ${esc(sub.name)}`
+          : noWeight(ex)
+            ? `${ex.sets}×${ex.reps}${repUnit(ex)} · ${KINDS[ex.kind].label.toLowerCase()}`
+            : `${ex.sets}×${ex.reps} · ${lastLog?.kg != null ? fmtKg(lastLog.kg) : ex.start ? `parti da ${fmtKg(ex.start)}` : 'peso da scegliere'}`;
+        return `<li><button type="button" class="card ex ${t ? 'is-done' : ''}" data-log="${sub ? sub.id : ex.id}" ${sub ? `data-replaces="${ex.id}"` : ''}>
+          <span class="tile">${exIcon(sub || ex)}${t ? '<span class="tick">✓</span>' : ''}</span>
           <span class="card-main">
             <span class="name">${esc(ex.name)}</span>
             ${ex.muscle ? `<span class="muscle">${esc(ex.muscle)}</span>` : ''}
@@ -293,7 +461,8 @@ function renderToday() {
       }).join('')}
     </ul>
     <button type="button" class="ghost wide" data-rest>⏱ Timer di recupero (${state.settings.restSec}s)</button>`
-      : '<p class="empty">Questa scheda è vuota. Aggiungi esercizi da Schede.</p>'}`;
+      : '<p class="empty">Questa scheda è vuota. Aggiungi esercizi da Schede.</p>'}
+    ${weekStrip()}`;
 }
 
 /* ---------- registrazione di un esercizio ---------- */
@@ -313,31 +482,38 @@ function howTo(ex, open) {
   </details>`;
 }
 
-function openLog(exId) {
+function openLog(exId, opts = {}) {
   const ex = exById(exId);
-  const existing = todayLog(exId);
-  const prev = logsOf(exId).filter((l) => l !== existing).pop();
+  const replaces = opts.replaces || null;
+  const orig = replaces ? exById(replaces) : null;
+  const existing = replaces
+    ? state.logs.find((l) => l.exId === exId && l.replaces === replaces && l.date === isoDay())
+    : directLog(exId);
+  const hist = logsOf(exId).filter((l) => l !== existing);
+  const prev = hist[hist.length - 1];
   const nw = noWeight(ex);
   const timed = ex.kind === 'timed';
   const unit = repUnit(ex);
-  const prevVerdict = verdict(ex, prev);
+  const st = status(ex, hist);
 
   let kg = '';
   if (existing) kg = existing.kg ?? '';
-  else if (prev && prev.kg != null) kg = prevVerdict === 'up' ? round(prev.kg + Number(ex.step || 0)) : prev.kg;
+  else if (prev && prev.kg != null) kg = st === 'up' ? round(prev.kg + Number(ex.step || 0)) : st === 'stall' ? deloadKg(ex, prev.kg) : prev.kg;
   else if (!prev && !nw && ex.start) kg = ex.start;
 
   const reps = existing ? existing.reps : Array(ex.sets).fill(ex.reps);
+  const kgs = existing && !nw ? logKgs(existing) : reps.map(() => kg);
   const rpe = existing?.rpe ?? 7;
 
   let prevBox;
   if (prev) {
-    const tip = existing ? '' : prevVerdict === 'up'
+    const tip = existing ? '' : st === 'up'
       ? `<p class="tip up">Hai completato tutte le serie: prova con <strong>+${fmtNum(ex.step)} kg</strong>.</p>`
-      : prevVerdict === 'done' && timed ? '<p class="tip up">Obiettivo raggiunto: puoi aggiungere 5–10 secondi.</p>'
-      : prevVerdict === 'keep' ? '<p class="tip keep">Resta su questo peso finché non completi tutte le serie.</p>' : '';
+      : st === 'stall' ? `<p class="tip down">3 volte di fila senza completare le serie: scendi a <strong>${fmtKg(kg)}</strong>, fai tutte le ripetizioni pulite e poi risali.</p>`
+      : st === 'done' && timed ? '<p class="tip up">Obiettivo raggiunto: puoi aggiungere 5–10 secondi.</p>'
+      : st === 'keep' ? '<p class="tip keep">Resta su questo peso finché non completi tutte le serie.</p>' : '';
     prevBox = `<div class="prev"><span class="hint">Ultima volta · ${fmtShort(prev.date)}</span>
-      <strong>${nw ? '' : fmtKg(prev.kg) + ' · '}${prev.reps.join(' · ')}${timed ? ' secondi' : ' rip'}</strong>${tip}</div>`;
+      <strong>${nw ? '' : fmtLogKg(prev) + ' · '}${prev.reps.join(' · ')}${timed ? ' secondi' : ' rip'}</strong>${tip}</div>`;
   } else {
     prevBox = `<div class="prev"><span class="hint">Prima volta</span>
       <p class="tip">${nw ? 'Concentrati sulla tecnica, senza fretta.'
@@ -345,23 +521,30 @@ function openLog(exId) {
         : 'Scegli un peso con cui arrivi a fine serie avendone ancora 2–3 in riserva.'}</p></div>`;
   }
 
+  const alts = !replaces && !existing ? (ex.alts || []).map(exById).filter(Boolean) : [];
+  const altBox = alts.length ? `<div class="alts"><span class="hint">Attrezzo occupato? Fai invece:</span>
+    <div class="alt-row">${alts.map((a) => `<button type="button" class="chip" data-act="swap" data-id="${a.id}">${exIcon(a, 'chip-icon')}${esc(a.name)}</button>`).join('')}</div></div>` : '';
+
   openDialog(`
     <div class="sheet-head">
       <span class="tile big">${exIcon(ex)}</span>
       <div>
         <h2>${esc(ex.name)}</h2>
         <p class="meta">${ex.muscle ? esc(ex.muscle) + ' · ' : ''}${ex.sets}×${ex.reps}${unit}</p>
+        ${orig ? `<p class="setup">↔︎ al posto di ${esc(orig.name)}</p>` : ''}
         ${ex.setup ? `<p class="setup">⚙︎ ${esc(ex.setup)}</p>` : ''}
       </div>
     </div>
+    ${altBox}
     ${howTo(ex, !prev)}
     ${prevBox}
     ${nw ? '' : `<label class="field"><span>Peso <small>· ${KINDS[ex.kind].hint}</small></span>
       ${stepper('kg', kg, ex.step > 0 ? ex.step : 1, 'step="0.25" inputmode="decimal" placeholder="kg"')}</label>`}
-    <div class="field"><span>Serie <small>· ${timed ? 'secondi per serie, ' : ''}tocca ✓ quando finisci</small></span>
-      <ol class="setlist">
+    <div class="field"><span>Serie <small>· ${timed ? 'secondi per serie, ' : nw ? '' : 'kg e ripetizioni per serie, '}tocca ✓ quando finisci</small></span>
+      <ol class="setlist ${nw ? 'nw' : ''}">
         ${reps.map((r, i) => `<li class="setrow ${existing ? 'ok' : ''}" data-set="${i}">
           <span class="setn">${i + 1}</span>
+          ${nw ? '' : `<label class="setkg"><input name="k${i}" type="number" min="0" step="0.25" inputmode="decimal" value="${kgs[i] ?? ''}" aria-label="Kg serie ${i + 1}"><small>kg</small></label>`}
           ${stepper('r' + i, r, timed ? 5 : 1, 'inputmode="numeric" aria-label="Serie ' + (i + 1) + '"')}
           <button type="button" class="check" data-act="set" data-i="${i}" aria-label="Serie ${i + 1} fatta">✓</button>
         </li>`).join('')}
@@ -376,14 +559,20 @@ function openLog(exId) {
       <button value="save" class="primary grow">${existing ? 'Aggiorna' : 'Salva esercizio'}</button>
     </div>`, {
     input: (e) => {
-      if (e.target.name === 'rpe') $('#dlg-form').elements.rpeOut.value = `${e.target.value} · ${EFFORT[e.target.value]}`;
+      const t = e.target;
+      if (t.name === 'rpe') form.elements.rpeOut.value = `${t.value} · ${EFFORT[t.value]}`;
+      // il peso principale si copia sulle serie che non hai cambiato a mano
+      if (t.name === 'kg') form.querySelectorAll('.setkg input:not([data-own])').forEach((k) => { k.value = t.value; });
+      if (/^k\d+$/.test(t.name)) t.dataset.own = '1';
     },
+    swap: (b) => openLog(b.dataset.id, { replaces: exId }),
     set: (b) => {
       const row = b.closest('.setrow');
       const nowOk = !row.classList.contains('ok');
       row.classList.toggle('ok', nowOk);
       buzz(nowOk ? 20 : 8);
       if (!nowOk) return;
+      touchSession();
       const rows = [...form.querySelectorAll('.setrow')];
       if (rows.every((r) => r.classList.contains('ok'))) {
         stopRest(false);
@@ -391,20 +580,33 @@ function openLog(exId) {
       } else if (state.settings.autoRest) startRest();
     },
     del: async () => {
-      if (!confirm('Eliminare la registrazione di oggi?')) return;
+      if (!await ask({ title: 'Eliminare la registrazione di oggi?', ok: 'Elimina', danger: true })) return;
+      const snap = clone(existing);
       await db.del('logs', existing.id);
-      await load(); closeDialog(); render(); toast('Eliminato');
+      await load(); closeDialog(); render();
+      toast('Registrazione eliminata', async () => { await db.put('logs', snap); await load(); render(); });
     },
     save: async (fd) => {
       const log = existing ? { ...existing } : { id: uid(), exId, date: isoDay(), ts: Date.now(), planId: activePlan()?.id };
+      if (replaces) log.replaces = replaces;
       log.reps = reps.map((_, i) => Math.max(0, Number(fd.get('r' + i)) || 0));
-      log.kg = nw || fd.get('kg') === '' ? null : round(Number(fd.get('kg')));
+      if (nw) {
+        log.kg = null; delete log.kgs;
+      } else {
+        const main = fd.get('kg') === '' ? null : round(Number(fd.get('kg')));
+        const perSet = reps.map((_, i) => (fd.get('k' + i) === '' ? main : round(Number(fd.get('k' + i)))));
+        const vals = perSet.filter((x) => x != null);
+        log.kg = vals.length ? Math.max(...vals) : null;
+        log.kgs = log.kg == null ? undefined : perSet.map((x) => x ?? log.kg);
+      }
       log.rpe = Number(fd.get('rpe'));
       log.note = String(fd.get('note') || '').trim();
       await db.put('logs', log);
+      await touchSession(true);
       await load(); render();
       buzz([15, 60, 15]);
-      toast(verdict(ex, log) === 'up' ? 'Salvato · la prossima volta aumenta! 💪' : 'Salvato ✓');
+      const after = status(ex, logsOf(exId));
+      toast(after === 'up' ? 'Salvato · la prossima volta aumenta! 💪' : 'Salvato ✓');
     },
   });
 }
@@ -434,14 +636,16 @@ function chart(points, unit) {
 
 function stats() {
   const days = [...new Set(state.logs.map((l) => l.date))];
-  const now = new Date();
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  const monday = weekDates()[0];
   const thisWeek = days.filter((d) => d >= isoDay(monday)).length;
   const sets = state.logs.reduce((a, l) => a + l.reps.length, 0);
+  const durs = state.sessions.map(sessionMin).filter(Boolean);
+  const avg = durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null;
   return `<div class="stats">
     <div><strong>${days.length}</strong><span>allenamenti</span></div>
     <div><strong>${thisWeek}</strong><span>questa settimana</span></div>
     <div><strong>${sets}</strong><span>serie totali</span></div>
+    <div><strong>${avg ? `${avg}′` : '—'}</strong><span>durata media</span></div>
   </div>`;
 }
 
@@ -466,7 +670,6 @@ function weekTable() {
 
 function renderHistory() {
   if (!state.exercises.length) { view.innerHTML = '<p class="empty">Nessun esercizio.</p>'; return; }
-  // prima gli esercizi con registrazioni, poi gli altri
   const sorted = [...state.exercises].sort((a, b) => (logsOf(b.id).length > 0) - (logsOf(a.id).length > 0));
   if (!exById(state.histEx)) state.histEx = sorted[0].id;
   const ex = exById(state.histEx);
@@ -492,7 +695,7 @@ function renderHistory() {
     </section>
     ${logs.length ? `<ul class="log-list">${logs.slice().reverse().map((l) => `
       <li><span class="d">${fmtShort(l.date)}</span>
-        <span class="v">${nw ? '' : `<strong>${fmtKg(l.kg)}</strong> · `}${l.reps.join(' · ')}${timed ? ' s' : ''}${l.rpe ? ` <small>· fatica ${l.rpe}</small>` : ''}${l.note ? `<br><small>${esc(l.note)}</small>` : ''}</span>
+        <span class="v">${nw ? '' : `<strong>${fmtLogKg(l)}</strong> · `}${l.reps.join(' · ')}${timed ? ' s' : ''}${l.rpe ? ` <small>· fatica ${l.rpe}</small>` : ''}${l.replaces && exById(l.replaces) ? `<br><small>↔︎ al posto di ${esc(exById(l.replaces).name)}</small>` : ''}${l.note ? `<br><small>${esc(l.note)}</small>` : ''}</span>
         <button type="button" class="icon" data-dellog="${l.id}" aria-label="Elimina">🗑</button></li>`).join('')}</ul>`
       : '<p class="empty">Ancora nessuna registrazione per questo esercizio.</p>'}
     ${weekTable()}`;
@@ -529,6 +732,7 @@ function renderPlan() {
           <span class="tile">${exIcon(ex)}</span>
           <span class="card-main"><span class="name">${esc(ex.name)}</span>
           <span class="meta">${ex.sets}×${ex.reps}${repUnit(ex)} · ${KINDS[ex.kind].label}${ex.start && !noWeight(ex) ? ` · da ${fmtNum(ex.start)} kg` : ''}</span>
+          ${ex.alts?.length ? `<span class="meta">↔︎ ${ex.alts.map(exById).filter(Boolean).map((a) => esc(a.name)).join(', ')}</span>` : ''}
           ${ex.setup ? `<span class="meta">⚙︎ ${esc(ex.setup)}</span>` : ''}</span>
         </button>
         <span class="move">
@@ -566,10 +770,11 @@ function openAddToPlan() {
 }
 
 function openExercise(id, addToPlan = null) {
-  const ex = exById(id) || { id: null, name: '', kind: 'machine', reps: 10, sets: 3, step: 5, setup: '', icon: 'machine', muscle: '', tips: [] };
+  const ex = exById(id) || { id: null, name: '', kind: 'machine', reps: 10, sets: 3, step: 5, setup: '', icon: 'machine', muscle: '', tips: [], alts: [] };
   const n = id ? logsOf(id).length : 0;
   const cur = ex.icon || KIND_ICON[ex.kind];
   const inPlans = id ? state.plans.filter((p) => p.items.includes(id)).map((p) => p.name) : [];
+  const others = state.exercises.filter((e) => e.id !== id);
   openDialog(`
     <h2>${id ? 'Modifica esercizio' : 'Nuovo esercizio'}</h2>
     ${inPlans.length > 1 ? `<p class="hint">Usato in: ${inPlans.map(esc).join(', ')}. Le modifiche valgono per tutte.</p>` : ''}
@@ -590,6 +795,10 @@ function openExercise(id, addToPlan = null) {
       <label class="field"><span>Aumento (kg)</span><input name="step" type="number" min="0" step="0.25" inputmode="decimal" value="${ex.step}"></label>
     </div>
     <label class="field"><span>Regolazioni macchina</span><input name="setup" value="${esc(ex.setup)}" placeholder="es. sedile 4, schienale 2"></label>
+    <details class="howto">
+      <summary>Alternative se l'attrezzo è occupato${ex.alts?.length ? ` (${ex.alts.length})` : ''}</summary>
+      <div class="check-list">${others.map((o) => `<label class="check-opt"><input type="checkbox" name="alts" value="${o.id}" ${(ex.alts || []).includes(o.id) ? 'checked' : ''}><span>${esc(o.name)}</span></label>`).join('')}</div>
+    </details>
     <label class="field"><span>Come si esegue <small>· un consiglio per riga</small></span><textarea name="tips" rows="4">${esc((ex.tips || []).join('\n'))}</textarea></label>
     <div class="sheet-foot">
       ${id ? '<button type="button" class="icon danger-t" data-act="del" aria-label="Elimina">🗑</button>' : ''}
@@ -597,12 +806,23 @@ function openExercise(id, addToPlan = null) {
       <button value="save" class="primary grow">Salva</button>
     </div>`, {
     del: async () => {
-      const msg = `Eliminare "${ex.name}" da tutte le schede${n ? ` insieme alle sue ${n} registrazioni` : ''}?`;
-      if (!confirm(msg)) return;
-      await deleteExercise(id, logsOf(id).map((l) => l.id));
+      const ok = await ask({
+        title: `Eliminare "${ex.name}"?`,
+        text: `Sparisce da tutte le schede${n ? ` insieme alle sue ${n} registrazioni` : ''}.`,
+        ok: 'Elimina', danger: true,
+      });
+      if (!ok) return;
+      const snap = { ex: clone(ex), logs: clone(logsOf(id)), plans: clone(state.plans) };
+      await deleteExercise(id, snap.logs.map((l) => l.id));
       state.plans.forEach((p) => { p.items = p.items.filter((x) => x !== id); });
       await savePlans();
-      await load(); closeDialog(); render(); toast('Esercizio eliminato');
+      await load(); closeDialog(); render();
+      toast('Esercizio eliminato', async () => {
+        await db.put('exercises', snap.ex);
+        for (const l of snap.logs) await db.put('logs', l);
+        state.plans = snap.plans; await savePlans();
+        await load(); render();
+      });
     },
     save: async (fd) => {
       const kind = fd.get('kind');
@@ -614,6 +834,7 @@ function openExercise(id, addToPlan = null) {
         icon: fd.get('icon') || KIND_ICON[kind],
         muscle: String(fd.get('muscle') || '').trim(),
         tips: String(fd.get('tips') || '').split('\n').map((t) => t.trim()).filter(Boolean),
+        alts: fd.getAll('alts').map(String),
         sets: Math.max(1, Number(fd.get('sets')) || 3),
         reps: Math.max(1, Number(fd.get('reps')) || 10),
         step: noWeight({ kind }) ? 0 : Math.max(0, Number(fd.get('step')) || 0),
@@ -641,13 +862,14 @@ async function movePlanItem(id, d) {
 
 async function removeFromPlan(id) {
   const plan = planById(state.planView);
-  if (!confirm(`Togliere "${exById(id)?.name}" da ${plan.name}? L'esercizio e il suo storico restano.`)) return;
+  const i = plan.items.indexOf(id);
   plan.items = plan.items.filter((x) => x !== id);
-  await savePlans(); render(); toast('Tolto dalla scheda');
+  await savePlans(); render();
+  toast(`Tolto da ${plan.name}`, async () => { plan.items.splice(i, 0, id); await savePlans(); render(); });
 }
 
 async function newPlan() {
-  const name = prompt('Nome della nuova scheda', 'Scheda personale')?.trim();
+  const name = await ask({ title: 'Nuova scheda', text: 'Dai un nome alla scheda.', input: 'Scheda personale', ok: 'Crea' });
   if (!name) return;
   const p = { id: uid(), name, desc: '', items: [] };
   state.plans.push(p);
@@ -657,7 +879,7 @@ async function newPlan() {
 
 async function renamePlan() {
   const plan = planById(state.planView);
-  const name = prompt('Nuovo nome', plan.name)?.trim();
+  const name = await ask({ title: 'Rinomina scheda', input: plan.name, ok: 'Salva' });
   if (!name) return;
   plan.name = name;
   await savePlans(); render();
@@ -666,11 +888,18 @@ async function renamePlan() {
 async function deletePlan() {
   const plan = planById(state.planView);
   if (state.plans.length === 1) { toast('Serve almeno una scheda'); return; }
-  if (!confirm(`Eliminare la scheda "${plan.name}"? Gli esercizi e lo storico restano.`)) return;
+  if (!await ask({ title: `Eliminare "${plan.name}"?`, text: 'Gli esercizi e lo storico restano.', ok: 'Elimina', danger: true })) return;
+  const snap = { plans: clone(state.plans), active: state.settings.activePlan, week: clone(state.settings.week) };
   state.plans = state.plans.filter((p) => p.id !== plan.id);
-  if (state.settings.activePlan === plan.id) { state.settings.activePlan = state.plans[0].id; await saveSettings(); }
+  for (const k of Object.keys(state.settings.week)) if (state.settings.week[k] === `plan:${plan.id}`) delete state.settings.week[k];
+  if (state.settings.activePlan === plan.id) state.settings.activePlan = state.plans[0].id;
+  await saveSettings();
   state.planView = state.settings.activePlan;
-  await savePlans(); render(); toast('Scheda eliminata');
+  await savePlans(); render();
+  toast('Scheda eliminata', async () => {
+    state.plans = snap.plans; state.settings.activePlan = snap.active; state.settings.week = snap.week; state.planView = plan.id;
+    await savePlans(); await saveSettings(); render();
+  });
 }
 
 async function usePlan(id) {
@@ -713,13 +942,14 @@ async function renderData() {
       <h3>Zona pericolosa</h3>
       <button type="button" class="danger" data-reset>Cancella tutto e ripristina le schede iniziali</button>
     </section>
-    <p class="hint center">Gym · v4</p>`;
+    <p class="hint center">Gym · v5</p>`;
 }
 
 async function exportData() {
   const data = {
-    app: 'gym', version: 4, exportedAt: new Date().toISOString(),
-    exercises: state.exercises, logs: state.logs, plans: state.plans, settings: { ...state.settings, lastBackup: null },
+    app: 'gym', version: SCHEMA, exportedAt: new Date().toISOString(),
+    exercises: state.exercises, logs: state.logs, plans: state.plans, sessions: state.sessions,
+    settings: { ...state.settings, lastBackup: null },
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -741,19 +971,27 @@ async function importData(file) {
   if (data?.app !== 'gym' || !Array.isArray(data.exercises) || !Array.isArray(data.logs)) {
     toast('Questo non è un backup di Gym'); return;
   }
-  if (!confirm(`Sostituire i dati attuali con il backup (${data.logs.length} registrazioni, ${data.exercises.length} esercizi)?`)) return;
+  const ok = await ask({
+    title: 'Importare il backup?',
+    text: `Sostituisce i dati attuali con ${data.logs.length} registrazioni e ${data.exercises.length} esercizi.`,
+    ok: 'Importa', danger: true,
+  });
+  if (!ok) return;
   const settings = { ...state.settings, ...(data.settings || {}), lastBackup: new Date().toISOString() };
   const meta = [{ key: 'seeded', value: true }, { key: 'settings', value: settings }];
-  if (Array.isArray(data.plans)) meta.push({ key: 'plans', value: data.plans }, { key: 'schema', value: 4 });
+  if (Array.isArray(data.plans)) meta.push({ key: 'plans', value: data.plans }, { key: 'schema', value: Math.min(Number(data.version) || 4, SCHEMA) });
+  if (Array.isArray(data.sessions)) meta.push({ key: 'sessions', value: data.sessions });
   await replaceAll({ exercises: data.exercises, logs: data.logs, meta });
-  await load(); await migrate(); await load(); render(); toast('Backup importato');
+  await load(); await migrate(); render(); toast('Backup importato');
 }
 
 async function resetAll() {
-  if (!confirm('Cancellare tutte le registrazioni e ripristinare le schede iniziali? Non si può annullare.')) return;
+  const ok = await ask({ title: 'Cancellare tutto?', text: 'Registrazioni, schede e impostazioni tornano come all\'inizio. Non si può annullare: esporta prima un backup se ti serve.', ok: 'Cancella tutto', danger: true });
+  if (!ok) return;
   await replaceAll({});
-  state.settings = { startDate: isoDay(), restSec: 90, autoRest: true, lastBackup: null, activePlan: 'rodaggio' };
-  await seed(); await load(); await migrate(); await load(); render(); toast('Dati cancellati');
+  state.settings = { startDate: isoDay(), restSec: 90, autoRest: true, lastBackup: null, activePlan: 'rodaggio', week: {}, weekAppliedOn: null };
+  state.plans = []; state.sessions = [];
+  await seed(); await load(); await migrate(); render(); toast('Dati cancellati');
 }
 
 /* ---------- timer di recupero ---------- */
@@ -818,20 +1056,50 @@ timerEl.addEventListener('click', (e) => {
   tick();
 });
 
-/* ---------- dialog e toast ---------- */
+/* ---------- fogli, conferme e avvisi ---------- */
 const dlg = $('#dlg');
 const form = $('#dlg-form');
+const askDlg = $('#ask');
+const toastEl = $('#toast');
 let handlers = {};
+
+// timer e avvisi devono stare nel "top layer" del foglio aperto per restare visibili
+const floatTo = (host) => host.append(timerEl, toastEl);
 
 function openDialog(html, h = {}) {
   form.innerHTML = html;
   handlers = h;
-  dlg.append(timerEl, $('#toast')); // timer e avvisi restano visibili sopra il foglio
+  floatTo(dlg);
   if (!dlg.open) dlg.showModal();
   form.scrollTop = 0;
 }
 function closeDialog() { if (dlg.open) dlg.close(); }
-dlg.addEventListener('close', () => document.body.append(timerEl, $('#toast')));
+dlg.addEventListener('close', () => floatTo(document.body));
+
+// Conferma o richiesta di testo dentro l'app (al posto di confirm/prompt)
+function ask({ title, text = '', ok = 'OK', danger = false, input = null }) {
+  return new Promise((resolve) => {
+    const f = askDlg.querySelector('form');
+    f.querySelector('h3').textContent = title;
+    f.querySelector('p').textContent = text;
+    f.querySelector('p').hidden = !text;
+    const inp = f.elements.answer;
+    inp.hidden = input === null;
+    inp.required = input !== null;
+    inp.value = input ?? '';
+    const yes = f.querySelector('[value="yes"]');
+    yes.textContent = ok;
+    yes.className = danger ? 'danger-fill' : 'primary';
+    askDlg.returnValue = '';
+    askDlg.addEventListener('close', () => {
+      const confirmed = askDlg.returnValue === 'yes';
+      resolve(input === null ? confirmed : (confirmed ? inp.value.trim() || null : null));
+    }, { once: true });
+    askDlg.showModal();
+    if (input !== null) { inp.focus(); inp.select(); }
+  });
+}
+askDlg.addEventListener('click', (e) => { if (e.target === askDlg) askDlg.close('no'); });
 
 form.addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -840,6 +1108,7 @@ form.addEventListener('click', (e) => {
     const inp = form.elements[b.dataset.step];
     const next = (Number(inp.value) || 0) + Number(b.dataset.d) * Number(inp.dataset.inc || 1);
     inp.value = Math.max(0, round(next));
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
     buzz(6);
     return;
   }
@@ -855,12 +1124,18 @@ form.addEventListener('submit', async (e) => {
 dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDialog(); });
 
 let toastT;
-function toast(msg) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.hidden = false;
+function toast(msg, undo) {
+  toastEl.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Annulla</button>' : ''}`;
+  toastEl.hidden = false;
+  if (undo) {
+    toastEl.querySelector('button').onclick = async () => {
+      toastEl.hidden = true;
+      await undo();
+      buzz(10);
+    };
+  }
   clearTimeout(toastT);
-  toastT = setTimeout(() => { t.hidden = true; }, 2200);
+  toastT = setTimeout(() => { toastEl.hidden = true; }, undo ? 6000 : 2200);
 }
 
 /* ---------- eventi della pagina ---------- */
@@ -873,11 +1148,12 @@ view.addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   const d = b.dataset;
-  if (d.log) openLog(d.log);
+  if (d.log) openLog(d.log, d.replaces ? { replaces: d.replaces } : {});
   else if ('rest' in d) startRest();
   else if (d.goto) setTab(d.goto);
   else if (d.useplan) usePlan(d.useplan);
   else if (d.viewplan) { state.planView = d.viewplan; render(); }
+  else if (d.wday) openWeekday(Number(d.wday));
   else if ('newplan' in d) newPlan();
   else if ('renplan' in d) renamePlan();
   else if ('delplan' in d) deletePlan();
@@ -885,8 +1161,11 @@ view.addEventListener('click', async (e) => {
   else if (d.unplan) removeFromPlan(d.unplan);
   else if (d.hist) { state.histEx = d.hist; render(); }
   else if (d.dellog) {
-    if (!confirm('Eliminare questa registrazione?')) return;
-    await db.del('logs', d.dellog); await load(); render(); toast('Eliminato');
+    const log = state.logs.find((l) => l.id === d.dellog);
+    if (!log) return;
+    const snap = clone(log);
+    await db.del('logs', log.id); await load(); render();
+    toast('Registrazione eliminata', async () => { await db.put('logs', snap); await load(); render(); });
   }
   else if ('edit' in d) openExercise(d.edit || null);
   else if (d.move) movePlanItem(d.move, Number(d.d));
@@ -907,16 +1186,48 @@ view.addEventListener('change', async (e) => {
   if (t.id === 'import' && t.files[0]) { await importData(t.files[0]); t.value = ''; }
 });
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.tab === 'today') render(); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) return;
+  await applyWeekPlan();
+  if (state.tab === 'today') render();
+});
+
+/* ---------- aggiornamenti dell'app ---------- */
+async function registerSW() {
+  if (!('serviceWorker' in navigator)) return;
+  const reg = await navigator.serviceWorker.register('./sw.js');
+  const updateBtn = $('#update');
+  const offer = (worker) => {
+    if (!worker || !navigator.serviceWorker.controller) return;
+    updateBtn.hidden = false;
+    updateBtn.onclick = () => {
+      updateBtn.innerHTML = 'Aggiornamento…';
+      worker.postMessage('skip-waiting');
+    };
+  };
+  offer(reg.waiting);
+  reg.addEventListener('updatefound', () => {
+    const w = reg.installing;
+    w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); });
+  });
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading || !updateBtn.onclick) return;
+    reloading = true;
+    location.reload();
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+}
 
 /* ---------- avvio ---------- */
 async function init() {
   await load();
   if (!state.exercises.length && !(await db.get('meta', 'seeded'))) { await seed(); await load(); }
   await migrate();
+  await applyWeekPlan();
   render();
   navigator.storage?.persist?.().catch(() => {});
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  registerSW().catch(() => {});
 }
 
 init().catch((err) => {

@@ -14,9 +14,31 @@ Diario di allenamento in palestra, come PWA in JavaScript puro: nessun framework
 - **Progressi:** statistiche, record personale, grafico dell'andamento per esercizio, elenco delle sedute e tabella "Sett. 1/2/3" da ricopiare sulla scheda cartacea.
 - **Scheda:** puoi aggiungere, modificare, riordinare ed eliminare esercizi. Per ognuno imposti il tipo di carico (macchina, manubri, bilanciere, corpo libero), l'incremento in kg e le regolazioni della macchina.
 - **Dati:** export/import di un backup JSON, stato dell'archiviazione persistente, reset.
+- **Attrezzo occupato:** per ogni esercizio ci sono delle alternative (es. chest press → panca con manubri). L'esercizio della scheda risulta fatto e lo storico resta separato.
+- **Peso per serie:** puoi segnare un peso diverso in ogni serie (es. 25/25/20 kg).
+- **Stallo:** dopo 3 sedute di fila allo stesso peso senza completare le serie, l'app propone di scendere del ~10% e risalire.
+- **Durata reale** della sessione, confrontata con la stima, e durata media in Progressi.
+- **La tua settimana:** programmi palestra e corsa (facile, ripetute, lungo) per ogni giorno; la scheda del giorno si attiva da sola e ti avvisa se metti le gambe il giorno prima di ripetute o lungo.
+- Conferme dentro l'app e **Annulla** dopo ogni eliminazione.
 - Funziona offline e si installa sulla schermata Home.
 
-## Pubblicazione su GitHub Pages
+## Pubblicazione
+
+Ogni push su `main` avvia la GitHub Action **Test e pubblicazione** (`.github/workflows/deploy.yml`):
+
+1. esegue i test end-to-end (`tests/e2e.py`, Playwright + Chromium);
+2. se passano, scrive l'hash del commit in `VERSION` dentro `sw.js` e pubblica sul ramo `gh-pages`, da cui GitHub Pages serve l'app.
+
+Se un test fallisce, l'app online non cambia. Sul telefono compare **"Nuova versione disponibile · Aggiorna"**: l'aggiornamento parte solo quando lo tocchi, così non cambia a metà allenamento.
+
+### Test in locale
+
+```bash
+pip install playwright && python -m playwright install chromium
+python tests/e2e.py
+```
+
+## Prima pubblicazione (storico)
 
 ```bash
 git init
@@ -52,7 +74,7 @@ Il service worker richiede HTTPS oppure `localhost`.
 
 ## Aggiornamenti
 
-Il service worker usa una strategia *stale-while-revalidate*: dopo un push, la nuova versione viene scaricata in background e usata dall'avvio successivo. Per forzare un aggiornamento completo della cache, cambia `CACHE` in `sw.js` (es. `gym-v2`).
+Il service worker tiene in cache tutti i file della versione corrente (`gym-<VERSION>`). Quando la Action pubblica un `sw.js` con una `VERSION` nuova, il browser scarica la nuova versione in background e l'app mostra il pulsante **Aggiorna**. In locale `VERSION` vale `dev`.
 
 ## Struttura
 
@@ -60,6 +82,8 @@ Il service worker usa una strategia *stale-while-revalidate*: dopo un push, la n
 index.html            shell dell'app
 style.css             stile (tema scuro/chiaro automatico)
 app.js                logica e viste
+tests/e2e.py          test end-to-end
+.github/workflows/    test e pubblicazione automatica
 icons.js              pittogrammi SVG degli esercizi
 db.js                 wrapper IndexedDB
 sw.js                 service worker (offline)
@@ -71,9 +95,11 @@ icons/                icone
 
 ```js
 // esercizio
-{ id, name, kind: 'machine'|'dumbbell'|'barbell'|'bodyweight', sets, reps, step, setup, order, icon, muscle, tips: [] }
+{ id, name, kind: 'machine'|'dumbbell'|'barbell'|'bodyweight', sets, reps, step, setup, order, icon, muscle, tips: [], alts: [exId], start }
 // registrazione
-{ id, exId, planId, date: 'YYYY-MM-DD', ts, kg, reps: [10, 10, 9], rpe, note }
+{ id, exId, planId, replaces?, date: 'YYYY-MM-DD', ts, kg, kgs: [25, 25, 20], reps: [10, 10, 9], rpe, note }
+// sessione (in meta 'sessions')
+{ date, planId, start, end }
 // scheda (in meta 'plans')
 { id, name, desc, items: [exId, ...] }
 ```
